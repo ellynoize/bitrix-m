@@ -11,9 +11,11 @@
 
 namespace Intaro\RetailCrm\Service;
 
+use Bitrix\Main\Application;
 use CUser;
 use Logger;
 use DateTime;
+use DateTimeInterface;
 use Intaro\RetailCrm\Component\ConfigProvider;
 use Intaro\RetailCrm\Component\Factory\ClientFactory;
 use Intaro\RetailCrm\Component\Json\Serializer;
@@ -43,6 +45,8 @@ use Intaro\RetailCrm\Repository\UserRepository;
  */
 class LoyaltyAccountService
 {
+    private const REGISTRATION_SMS_SESSION_KEY = 'intaro.retailcrm.loyalty.registration';
+
     public const STANDARD_FIELDS = [
         'UF_AGREE_PL_INTARO'   => 'checkbox',
         'UF_PD_PROC_PL_INTARO' => 'checkbox',
@@ -78,6 +82,8 @@ class LoyaltyAccountService
      */
     public function activateLoyaltyAccount(int $loyaltyId): ?LoyaltyAccountActivateResponse
     {
+        global $USER;
+
         /** @var \Intaro\RetailCrm\Component\ApiClient\ClientAdapter $client */
         $client = ClientFactory::createClientAdapter();
 
@@ -94,9 +100,42 @@ class LoyaltyAccountService
             return $response;
         }
 
+        if ($USER instanceof CUser
+            && !empty($response->verification->checkId)
+            && empty($response->verification->verifiedAt)
+            && $response->verification->expiredAt instanceof DateTimeInterface
+        ) {
+            Application::getInstance()->getSession()->set(self::REGISTRATION_SMS_SESSION_KEY, [
+                'userId'    => (int) $USER->GetID(),
+                'loyaltyId' => $loyaltyId,
+                'checkId'   => $response->verification->checkId,
+                'expiresAt' => $response->verification->expiredAt->getTimestamp(),
+            ]);
+        }
+
         Utils::handleApiErrors($response);
 
         return $response;
+    }
+
+    public static function getRegistrationSmsCheckId(int $userId, int $loyaltyId): ?string
+    {
+        $pending = Application::getInstance()->getSession()->get(self::REGISTRATION_SMS_SESSION_KEY);
+
+        if ($pending === null
+            || $pending['userId'] !== $userId
+            || $pending['loyaltyId'] !== $loyaltyId
+            || $pending['expiresAt'] <= time()
+        ) {
+            return null;
+        }
+
+        return $pending['checkId'];
+    }
+
+    public static function clearRegistrationSmsCheck(): void
+    {
+        Application::getInstance()->getSession()->remove(self::REGISTRATION_SMS_SESSION_KEY);
     }
 
     /**
@@ -447,9 +486,12 @@ class LoyaltyAccountService
         $service = ServiceLocator::get(CookieService::class);
 
         $smsCookie = $service->getSmsCookie('lpRegister');
+        $checkId = self::getRegistrationSmsCheckId((int) $USER->GetID(), $idInLoyalty);
         $nowTime = new DateTime();
 
         if ($smsCookie !== null
+            && $checkId !== null
+            && $smsCookie->checkId === $checkId
             && isset($smsCookie->resendAvailable)
             && $smsCookie->resendAvailable > $nowTime
         ) {

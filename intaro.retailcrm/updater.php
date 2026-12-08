@@ -6,11 +6,15 @@ use Bitrix\Main\Application;
 
 function update()
 {
-    $legacyFile = $_SERVER['DOCUMENT_ROOT']
-        . '/bitrix/modules/intaro.retailcrm/classes/general/history/FastOrderHistory.php';
+    try {
+        $legacyFile = $_SERVER['DOCUMENT_ROOT']
+            . '/bitrix/modules/intaro.retailcrm/classes/general/history/FastOrderHistory.php';
 
-    if (is_file($legacyFile) && !unlink($legacyFile)) {
-        throw new \RuntimeException('Failed to remove legacy FastOrderHistory.php');
+        if (is_file($legacyFile) && !unlink($legacyFile)) {
+            throw new \RuntimeException('Failed to remove legacy FastOrderHistory.php');
+        }
+    } catch (\Throwable $exception) {
+        logRetailCrmUpdateError($exception);
     }
 
     Loader::includeModule('sale');
@@ -177,9 +181,8 @@ function migrateContragentTypes()
     }
 }
 
-try {
-    update();
-} catch (\Throwable $exception) {
+function logRetailCrmUpdateError(\Throwable $exception): void
+{
     print_r($exception->getMessage());
 
     CEventLog::Add([
@@ -188,6 +191,12 @@ try {
         "MODULE_ID" => "intaro.retailcrm",
         "DESCRIPTION" => sprintf('Error by processing updater.php: %s', $exception->getMessage()),
     ]);
+}
+
+try {
+    update();
+} catch (\Throwable $exception) {
+    logRetailCrmUpdateError($exception);
 
     return;
 }

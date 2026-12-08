@@ -349,6 +349,8 @@ class Register extends Controller
      */
     public function activateLpBySmsAction(string $verificationCode, string $checkId): array
     {
+        global $USER;
+
         $verificationCode = trim($verificationCode);
         $lengthCode = strlen($verificationCode);
 
@@ -356,6 +358,17 @@ class Register extends Controller
             return [
                 'status'   => 'error',
                 'msg'      => GetMessage('EMPTY_CODE'),
+                'msgColor' => 'brown',
+            ];
+        }
+
+        $userId = (int) $USER->GetID();
+        $loyaltyId = LoyaltyAccountService::getLoyaltyAccountId($userId);
+
+        if ($loyaltyId === null || $checkId !== LoyaltyAccountService::getRegistrationSmsCheckId($userId, $loyaltyId)) {
+            return [
+                'status'   => 'error',
+                'msg'      => GetMessage('CONFIRMATION_ERROR'),
                 'msgColor' => 'brown',
             ];
         }
@@ -393,13 +406,14 @@ class Register extends Controller
             && !empty($verificationResult->verification->verifiedAt)
         ) {
             global $USER_FIELD_MANAGER;
-            global $USER;
 
-            $isUpdate = $USER_FIELD_MANAGER->Update('USER', $USER->GetID(), [
+            $isUpdate = $USER_FIELD_MANAGER->Update('USER', $userId, [
                 'UF_EXT_REG_PL_INTARO' => 'Y',
             ]);
 
             if ($isUpdate) {
+                LoyaltyAccountService::clearRegistrationSmsCheck();
+
                 return [
                     'status'   => 'activate',
                     'msg'      => GetMessage('SUCCESS_REGISTER'),
